@@ -1,0 +1,87 @@
+namespace MyEconomyTracker.Core;
+
+public static class BudgetLogic
+{
+    public static BalanceStatus Status(long budget, long actual)
+    {
+        if (budget == 0 && actual == 0) return BalanceStatus.Neutral;
+        if (actual > budget) return BalanceStatus.Over;
+        return budget - actual <= budget * 0.2m ? BalanceStatus.Caution : BalanceStatus.Healthy;
+    }
+
+    public static long Progress(TrackerState state, Goal goal)
+    {
+        if (goal.Kind == GoalKind.OngoingSaving)
+            return state.Months.SelectMany(m => m.Categories.Where(c => c.Category == Category.Savings))
+                .SelectMany(c => c.Entries).Where(e => e.GoalId == goal.Id).Sum(e => e.Amount);
+        var month = state.Months.SingleOrDefault(m => m.Year == goal.Year && m.Month == goal.Month);
+        if (month == null) return 0;
+        if (goal.Kind == GoalKind.MonthlySaving) return month.Saved;
+        return goal.Category is { } category ? month.Categories.Single(c => c.Category == category).Total : month.Spent;
+    }
+
+    public static bool Qualifies(TrackerState state, Goal goal)
+    {
+        var progress = Progress(state, goal);
+        if (goal.Kind != GoalKind.MonthlySpending) return progress >= goal.Target;
+        return state.Months.Any(m => m.Year == goal.Year && m.Month == goal.Month && m.Complete) && progress <= goal.Target;
+    }
+
+    public static void Reconcile(TrackerState state, DateTimeOffset now)
+    {
+        var earned = state.Goals.Where(g => Qualifies(state, g)).Select(g => g.Id).ToHashSet();
+        state.Achievements.RemoveAll(a => !earned.Contains(a.GoalId));
+        var existing = state.Achievements.Select(a => a.GoalId).ToHashSet();
+        foreach (var id in earned.Except(existing)) state.Achievements.Add(new Achievement { GoalId = id, AchievedAt = now });
+    }
+
+    public static void DeleteGoal(TrackerState state, Guid id)
+    {
+        state.Goals.RemoveAll(g => g.Id == id);
+        state.Achievements.RemoveAll(a => a.GoalId == id);
+        foreach (var e in state.Months.SelectMany(m => m.Categories).SelectMany(c => c.Entries).Where(e => e.GoalId == id)) e.GoalId = null;
+    }
+
+    public static void Validate(TrackerState state)
+    {
+        if (state.Version != 1) throw new InvalidDataException("This data format is not supported by this version of the app.");
+        if (state.Months == null || state.Goals == null || state.Achievements == null) throw new InvalidDataException("Incomplete tracker data.");
+        if (state.Months.GroupBy(m => m.Key).Any(g => g.Count() != 1) || state.Goals.GroupBy(g => g.Id).Any(g => g.Count() != 1))
+            throw new InvalidDataException("Duplicate months or goals.");
+        var ids = state.Goals.Where(g => g.Kind == GoalKind.OngoingSaving).Select(g => g.Id).ToHashSet();
+        foreach (var m in state.Months)
+        {
+            if (m.Year is < 1900 or > 9999 || m.Month is < 1 or > 12 || m.Incomes == null || m.Incomes.Length != 3 || m.Categories == null ||
+                m.Categories.Count != 7 || m.Categories.Select(c => c.Category).Distinct().Count() != 7)
+                throw new InvalidDataException("Invalid month structure.");
+            foreach (var income in m.Incomes) CheckMoney(income);
+            foreach (var c in m.Categories)
+            {
+                if (!Enum.IsDefined(c.Category) || c.Entries == null || c.Entries.Count != 20) throw new InvalidDataException("Invalid category structure.");
+                CheckMoney(c.Budget);
+                foreach (var e in c.Entries)
+                {
+                    CheckMoney(e.Amount);
+                    if (e.Description == null || e.Description.Length > 300 || (e.GoalId.HasValue && (c.Category != Category.Savings || !ids.Contains(e.GoalId.Value))))
+                        throw new InvalidDataException("Invalid entry or savings assignment.");
+                }
+            }
+        }
+        foreach (var g in state.Goals)
+        {
+            if (g.Id == Guid.Empty || !Enum.IsDefined(g.Kind) || string.IsNullOrWhiteSpace(g.Title) || g.Title.Length > 100 ||
+                g.Reward == null || g.Reward.Length > 500 || g.Target <= 0 || g.Year is < 1900 or > 9999 || g.Month is < 1 or > 12 ||
+                (g.Category.HasValue && (!Enum.IsDefined(g.Category.Value) || g.Category == Category.Savings)) ||
+                (g.ImageFile != null && (Path.GetFileName(g.ImageFile) != g.ImageFile || g.ImageFile.Contains(':') || g.ImageFile.Length > 100)))
+                throw new InvalidDataException("Invalid goal data.");
+            CheckMoney(g.Target);
+        }
+        if (state.Achievements.GroupBy(a => a.GoalId).Any(g => g.Count() != 1) || state.Achievements.Any(a => !state.Goals.Any(g => g.Id == a.GoalId)))
+            throw new InvalidDataException("Invalid achievement data.");
+    }
+
+    private static void CheckMoney(long amount)
+    {
+        if (amount < 0 || amount > Money.Maximum) throw new InvalidDataException("Amounts must be between zero and 1,000,000,000 SEK.");
+    }
+}
