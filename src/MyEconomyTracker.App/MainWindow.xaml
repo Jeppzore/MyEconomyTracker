@@ -8,6 +8,7 @@
      <TextBlock Text="MY ECONOMY" FontWeight="Black" FontSize="19" Margin="0,9,0,0"/>
      <TextBlock Text="Small steps. Big wins." Foreground="{StaticResource MutedBrush}" FontSize="12" Margin="0,6,0,30"/>
      <Button x:Name="BudgetNav" Content="▦   Monthly budget" Click="Budget_Click" HorizontalContentAlignment="Left" Margin="0,0,0,9" FontWeight="SemiBold"/>
+     <Button x:Name="TrackerNav" Content="☑   Tracker" Click="Tracker_Click" HorizontalContentAlignment="Left" Margin="0,0,0,9" FontWeight="SemiBold"/>
      <Button x:Name="GoalsNav" Content="◎   Your goals" Click="Goals_Click" HorizontalContentAlignment="Left" Margin="0,0,0,9" FontWeight="SemiBold"/>
      <Button x:Name="AchievementsNav" Content="✦   Achievements" Click="Achievements_Click" HorizontalContentAlignment="Left" FontWeight="SemiBold"/>
     </StackPanel>

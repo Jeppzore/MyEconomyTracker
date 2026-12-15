@@ -21,7 +21,7 @@ public static class Money
 }
 
 public enum Category { FixedExpenses, Food, Transport, Pleasure, Clothes, Other, Savings }
-public enum GoalKind { MonthlySaving, OngoingSaving, MonthlySpending }
+public enum GoalKind { MonthlySaving, OngoingSaving, MonthlySpending, MonthlyTracker }
 public enum BalanceStatus { Neutral, Healthy, Caution, Over }
 
 public static class Categories
@@ -52,6 +52,8 @@ public sealed class BudgetMonth
     public int Month { get; set; }
     public long[] Incomes { get; set; } = new long[3];
     public bool Complete { get; set; }
+    public bool TrackerInitialized { get; set; }
+    public List<TrackerPerson> TrackerPeople { get; set; } = [];
     public List<CategoryBudget> Categories { get; set; } = global::MyEconomyTracker.Core.Categories.All.Select(c => new CategoryBudget { Category = c }).ToList();
     public string Key => $"{Year:D4}-{Month:D2}";
     public long Income => Incomes.Sum();
@@ -60,6 +62,22 @@ public sealed class BudgetMonth
     public long Planned => Categories.Sum(c => c.Budget);
     public long BudgetLeft => Planned - Spent - Saved;
     public long Available => Income - Spent - Saved;
+}
+
+public sealed class TrackerPerson
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "";
+    public List<TrackerActivity> Activities { get; set; } = [new TrackerActivity()];
+    public bool Configured => !string.IsNullOrWhiteSpace(Name) && Activities.Any(a => a.Configured);
+}
+
+public sealed class TrackerActivity
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Title { get; set; } = "";
+    public HashSet<int> CheckedDays { get; set; } = [];
+    public bool Configured => !string.IsNullOrWhiteSpace(Title);
 }
 
 public sealed class Goal
@@ -71,6 +89,8 @@ public sealed class Goal
     public int Year { get; set; }
     public int Month { get; set; }
     public Category? Category { get; set; }
+    public Guid? TrackerPersonId { get; set; }
+    public Guid? TrackerActivityId { get; set; }
     public string Reward { get; set; } = "";
     public string? ImageFile { get; set; }
 }
@@ -83,7 +103,7 @@ public sealed class Achievement
 
 public sealed class TrackerState
 {
-    public int Version { get; set; } = 1;
+    public int Version { get; set; } = 3;
     public List<BudgetMonth> Months { get; set; } = [];
     public List<Goal> Goals { get; set; } = [];
     public List<Achievement> Achievements { get; set; } = [];

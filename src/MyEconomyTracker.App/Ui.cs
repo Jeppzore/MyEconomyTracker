@@ -50,5 +50,5 @@ internal static class Ui
     }
     public static string GoalPeriod(Goal g) => g.Kind == GoalKind.OngoingSaving ? "ONGOING SAVINGS" :
         new DateTime(g.Year, g.Month, 1).ToString("MMMM yyyy", System.Globalization.CultureInfo.GetCultureInfo("en-GB")).ToUpperInvariant() +
-        (g.Kind == GoalKind.MonthlySaving ? " · SAVING" : " · " + (g.Category is { } c ? Categories.Name(c).ToUpperInvariant() : "ALL SPENDING"));
+        (g.Kind == GoalKind.MonthlyTracker ? " · TRACKER" : g.Kind == GoalKind.MonthlySaving ? " · SAVING" : " · " + (g.Category is { } c ? Categories.Name(c).ToUpperInvariant() : "ALL SPENDING"));
 }

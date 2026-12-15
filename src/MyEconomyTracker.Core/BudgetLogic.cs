@@ -16,6 +16,8 @@ public static class BudgetLogic
                 .SelectMany(c => c.Entries).Where(e => e.GoalId == goal.Id).Sum(e => e.Amount);
         var month = state.Months.SingleOrDefault(m => m.Year == goal.Year && m.Month == goal.Month);
         if (month == null) return 0;
+        if (goal.Kind == GoalKind.MonthlyTracker)
+            return month.TrackerPeople.SingleOrDefault(p => p.Id == goal.TrackerPersonId)?.Activities.SingleOrDefault(a => a.Id == goal.TrackerActivityId)?.CheckedDays.Count ?? 0;
         if (goal.Kind == GoalKind.MonthlySaving) return month.Saved;
         return goal.Category is { } category ? month.Categories.Single(c => c.Category == category).Total : month.Spent;
     }
@@ -44,7 +46,7 @@ public static class BudgetLogic
 
     public static void Validate(TrackerState state)
     {
-        if (state.Version != 1) throw new InvalidDataException("This data format is not supported by this version of the app.");
+        if (state.Version != 3) throw new InvalidDataException("This data format is not supported by this version of the app.");
         if (state.Months == null || state.Goals == null || state.Achievements == null) throw new InvalidDataException("Incomplete tracker data.");
         if (state.Months.GroupBy(m => m.Key).Any(g => g.Count() != 1) || state.Goals.GroupBy(g => g.Id).Any(g => g.Count() != 1))
             throw new InvalidDataException("Duplicate months or goals.");
@@ -55,6 +57,20 @@ public static class BudgetLogic
                 m.Categories.Count != 7 || m.Categories.Select(c => c.Category).Distinct().Count() != 7)
                 throw new InvalidDataException("Invalid month structure.");
             foreach (var income in m.Incomes) CheckMoney(income);
+            if (m.TrackerPeople == null || m.TrackerPeople.Count > 2 || (m.TrackerInitialized ? m.TrackerPeople.Count == 0 : m.TrackerPeople.Count != 0) ||
+                m.TrackerPeople.Select(p => p.Id).Distinct().Count() != m.TrackerPeople.Count)
+                throw new InvalidDataException("Invalid monthly tracker structure.");
+            foreach (var p in m.TrackerPeople)
+            {
+                if (p.Id == Guid.Empty || p.Name == null || p.Name.Length > 100 || p.Activities == null || p.Activities.Count is < 1 or > 3 ||
+                    p.Activities.Select(a => a.Id).Distinct().Count() != p.Activities.Count)
+                    throw new InvalidDataException("Invalid tracker person or activity structure.");
+                foreach (var a in p.Activities)
+                    if (a.Id == Guid.Empty || a.Title == null || a.Title.Length > 100 || a.CheckedDays == null ||
+                        a.CheckedDays.Any(d => d < 1 || d > DateTime.DaysInMonth(m.Year, m.Month)) ||
+                        (a.CheckedDays.Count > 0 && (string.IsNullOrWhiteSpace(p.Name) || !a.Configured)))
+                        throw new InvalidDataException("Invalid tracker activity or checked date.");
+            }
             foreach (var c in m.Categories)
             {
                 if (!Enum.IsDefined(c.Category) || c.Entries == null || c.Entries.Count != 20) throw new InvalidDataException("Invalid category structure.");
@@ -74,7 +90,19 @@ public static class BudgetLogic
                 (g.Category.HasValue && (!Enum.IsDefined(g.Category.Value) || g.Category == Category.Savings)) ||
                 (g.ImageFile != null && (Path.GetFileName(g.ImageFile) != g.ImageFile || g.ImageFile.Contains(':') || g.ImageFile.Length > 100)))
                 throw new InvalidDataException("Invalid goal data.");
-            CheckMoney(g.Target);
+            if (g.Kind == GoalKind.MonthlyTracker)
+            {
+                var month = state.Months.SingleOrDefault(m => m.Year == g.Year && m.Month == g.Month);
+                if (g.Category != null || g.TrackerPersonId == null || g.TrackerActivityId == null || g.Target > DateTime.DaysInMonth(g.Year, g.Month) ||
+                    month?.TrackerPeople.Any(p => p.Id == g.TrackerPersonId && !string.IsNullOrWhiteSpace(p.Name) && p.Activities.Any(a => a.Id == g.TrackerActivityId && a.Configured)) != true ||
+                    state.Goals.Count(other => other.Kind == GoalKind.MonthlyTracker && other.Year == g.Year && other.Month == g.Month && other.TrackerPersonId == g.TrackerPersonId && other.TrackerActivityId == g.TrackerActivityId) != 1)
+                    throw new InvalidDataException("Invalid monthly tracker goal.");
+            }
+            else
+            {
+                if (g.TrackerPersonId != null || g.TrackerActivityId != null) throw new InvalidDataException("Only tracker goals can reference tracking people and activities.");
+                CheckMoney(g.Target);
+            }
         }
         if (state.Achievements.GroupBy(a => a.GoalId).Any(g => g.Count() != 1) || state.Achievements.Any(a => !state.Goals.Any(g => g.Id == a.GoalId)))
             throw new InvalidDataException("Invalid achievement data.");

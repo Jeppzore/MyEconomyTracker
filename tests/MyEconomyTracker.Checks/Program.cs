@@ -89,6 +89,9 @@ try
     using (var connection = new SqliteConnection($"Data Source={Path.Combine(store.DataDirectory, "tracker.db")};Pooling=False"))
     { connection.Open(); using var cmd = connection.CreateCommand(); cmd.CommandText = "UPDATE tracker SET version=99"; cmd.ExecuteNonQuery(); }
     Reject(() => new TrackerStore(store.DataDirectory), "Future database version cannot silently reset data");
+    DailyTrackerChecks.Run(Check, Reject, root);
+    MultipleActivitiesChecks.Run(Check, Reject, root);
+    ActivityRemovalChecks.Run(Check, Reject, root);
     Console.WriteLine($"\nAll {checks} checks passed.");
 }
 finally { Directory.Delete(root, true); }

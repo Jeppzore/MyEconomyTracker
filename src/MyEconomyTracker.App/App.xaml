@@ -7,6 +7,19 @@
   <SolidColorBrush x:Key="GreenBrush" Color="#84D4AF" />
   <SolidColorBrush x:Key="OrangeBrush" Color="#F1B878" />
   <SolidColorBrush x:Key="RedBrush" Color="#F28F98" />
+  <Style x:Key="TrackerCheckBox" TargetType="CheckBox">
+   <Setter Property="Width" Value="26"/><Setter Property="Height" Value="26"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+    <Border x:Name="Box" Background="#111923" BorderBrush="#687A92" BorderThickness="1" CornerRadius="5" Padding="2">
+     <TextBlock x:Name="Tick" Text="✓" Foreground="#11261F" FontSize="18" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Hidden"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsChecked" Value="True"><Setter TargetName="Box" Property="Background" Value="#84D4AF"/><Setter TargetName="Tick" Property="Visibility" Value="Visible"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="White"/><Setter TargetName="Box" Property="BorderThickness" Value="2"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Box" Property="Opacity" Value="0.35"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style TargetType="Window"><Setter Property="Background" Value="{StaticResource CanvasBrush}"/><Setter Property="Foreground" Value="{StaticResource TextBrush}"/><Setter Property="FontFamily" Value="Segoe UI"/><Setter Property="FontSize" Value="14"/></Style>
   <Style TargetType="TextBox">
    <Setter Property="Background" Value="#111923"/><Setter Property="Foreground" Value="{StaticResource TextBrush}"/><Setter Property="CaretBrush" Value="White"/>

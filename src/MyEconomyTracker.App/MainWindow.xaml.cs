@@ -30,10 +30,14 @@ public partial class MainWindow : Window
         _store.Commit(s => s.GetMonth(_year, _month));
         BuildBudget();
         Closing += OnClosing;
+        var dayRefresh = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
+        dayRefresh.Tick += (_, _) => { if (_page == "Tracker") UpdateTrackerSummary(); };
+        dayRefresh.Start(); Closed += (_, _) => dayRefresh.Stop();
     }
 
     private BudgetMonth Current => _store.State.Months.Single(m => m.Year == _year && m.Month == _month);
     private void Budget_Click(object sender, RoutedEventArgs e) { if (FlushEdits()) BuildBudget(); }
+    private void Tracker_Click(object sender, RoutedEventArgs e) { if (FlushEdits()) BuildTracker(); }
     private void Goals_Click(object sender, RoutedEventArgs e) { if (FlushEdits()) BuildGoals(); }
     private void Achievements_Click(object sender, RoutedEventArgs e) { if (FlushEdits()) BuildAchievements(); }
 
@@ -41,10 +45,11 @@ public partial class MainWindow : Window
     {
         _page = page;
         PageTitle.Text = title; PageSubtitle.Text = subtitle;
-        PageEyebrow.Text = page switch { "Goals" => "A LITTLE PROGRESS, A LITTLE PRIZE", "Achievements" => "LOOK AT YOU GO", _ => "MAKE ROOM FOR WHAT MATTERS" };
-        foreach (var (button, name) in new[] { (BudgetNav, "Budget"), (GoalsNav, "Goals"), (AchievementsNav, "Achievements") })
+        PageEyebrow.Text = page switch { "Tracker" => "ONE DAY. ONE SMALL WIN.", "Goals" => "A LITTLE PROGRESS, A LITTLE PRIZE", "Achievements" => "LOOK AT YOU GO", _ => "MAKE ROOM FOR WHAT MATTERS" };
+        foreach (var (button, name) in new[] { (BudgetNav, "Budget"), (TrackerNav, "Tracker"), (GoalsNav, "Goals"), (AchievementsNav, "Achievements") })
         { button.Background = Ui.Brush(name == page ? "#304C47" : "#1F2938"); button.Foreground = name == page ? Ui.Green : Ui.Muted; }
         _editors.Clear(); _moneyInputs.Clear(); _summaries.Clear(); _categorySummaries.Clear(); _monthState = null; _finish = null;
+        _trackerInputs.Clear(); _trackerPeopleHeaders.Clear(); _trackerSummaries.Clear(); _trackerChecks.Clear();
     }
 
     private bool Commit(Action<TrackerState> change)
@@ -54,9 +59,10 @@ public partial class MainWindow : Window
             var before = _store.State.Achievements.Select(a => a.GoalId).ToHashSet();
             _store.Commit(change);
             var gained = _store.State.Achievements.Count(a => !before.Contains(a.GoalId));
-            SaveStatus.Text = gained > 0 ? $"✦ Nice work! {gained} achievement{(gained == 1 ? "" : "s")} unlocked. Saved locally at {DateTime.Now:HH:mm}." : $"✓ Saved locally at {DateTime.Now:HH:mm}. Your wallet can exhale.";
+            SaveStatus.Text = gained > 0 ? $"✦ Nice work! {gained} achievement{(gained == 1 ? "" : "s")} unlocked. Saved locally at {DateTime.Now:HH:mm}." : $"✓ Saved locally at {DateTime.Now:HH:mm}. " + (_page == "Tracker" ? "Your daily progress is kept on this computer." : "Your wallet can exhale.");
             SaveStatus.Foreground = Ui.Green;
             if (_page == "Budget") UpdateBudgetSummary();
+            if (_page == "Tracker") UpdateTrackerSummary();
             return true;
         }
         catch (Exception ex)
@@ -67,9 +73,14 @@ public partial class MainWindow : Window
         }
     }
 
-    private bool FlushEdits()
+    private bool FlushEdits(bool clearFocus = true)
     {
-        Keyboard.ClearFocus();
+        if (clearFocus) Keyboard.ClearFocus();
+        if (!FlushTrackerInputs())
+        {
+            MessageBox.Show(this, "Check the highlighted Tracker field. Targets must be whole days within the selected month; blank means no target.", "Check Tracker setup", MessageBoxButton.OK, MessageBoxImage.Information);
+            return false;
+        }
         if (!_editors.Any(e => e.HasError) && !_moneyInputs.Any(b => !Money.TryParse(b.Text, out _))) return true;
         MessageBox.Show(this, "One amount needs a quick fix. Use a number from 0 to 1,000,000,000 SEK with up to two decimals. A comma or decimal point both work.", "Check that amount", MessageBoxButton.OK, MessageBoxImage.Information);
         return false;
@@ -77,8 +88,8 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender, CancelEventArgs e)
     {
         Keyboard.ClearFocus();
-        if ((_editors.Any(x => x.HasError) || _moneyInputs.Any(b => !Money.TryParse(b.Text, out _))) &&
-            MessageBox.Show(this, "An invalid amount has not been saved. Close and discard that invalid edit? All valid saved entries will be kept.", "Unsaved amount", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) e.Cancel = true;
+        if ((!FlushTrackerInputs() || _editors.Any(x => x.HasError) || _moneyInputs.Any(b => !Money.TryParse(b.Text, out _))) &&
+            MessageBox.Show(this, "An invalid edit has not been saved. Close and discard that invalid edit? All valid saved entries will be kept.", "Unsaved edit", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) e.Cancel = true;
     }
 
     private TextBox MoneyInput(long amount, Func<long, bool> save)
@@ -107,23 +118,7 @@ public partial class MainWindow : Window
         _monthState = Ui.Text("", 11, Ui.Muted); _monthState.VerticalAlignment = VerticalAlignment.Center; _monthState.Margin = new Thickness(0, 0, 12, 0); actions.Children.Add(_monthState);
         _finish = Ui.Button("Finish month  ✓", FinishMonth, true); actions.Children.Add(_finish);
         DockPanel.SetDock(actions, Dock.Right); toolbar.Children.Add(actions);
-        var dates = new StackPanel { Orientation = Orientation.Horizontal };
-        dates.Children.Add(Ui.Button("‹", (_, _) => ChangeDate(-1)));
-        var month = new ComboBox { ItemsSource = System.Globalization.CultureInfo.GetCultureInfo("en-GB").DateTimeFormat.MonthNames.Take(12).ToList(), SelectedIndex = _month - 1, Width = 140, Margin = new Thickness(0, 0, 8, 0) };
-        var year = new ComboBox { ItemsSource = Enumerable.Range(1900, 8100).ToArray(), SelectedItem = _year, Width = 95, Margin = new Thickness(0, 0, 8, 0) };
-        month.SelectionChanged += (_, _) =>
-        {
-            if (_changingMonth) return;
-            if (FlushEdits()) SwitchMonth(_year, month.SelectedIndex + 1);
-            else { _changingMonth = true; month.SelectedIndex = _month - 1; _changingMonth = false; }
-        };
-        year.SelectionChanged += (_, _) =>
-        {
-            if (_changingMonth || year.SelectedItem is not int value) return;
-            if (FlushEdits()) SwitchMonth(value, _month);
-            else { _changingMonth = true; year.SelectedItem = _year; _changingMonth = false; }
-        };
-        dates.Children.Add(month); dates.Children.Add(year); dates.Children.Add(Ui.Button("›", (_, _) => ChangeDate(1))); toolbar.Children.Add(dates); top.Children.Add(toolbar);
+        toolbar.Children.Add(MonthControls()); top.Children.Add(toolbar);
         var incomes = new Grid { Margin = new Thickness(0, 0, 0, 15) };
         for (var i = 0; i < 3; i++)
         {
@@ -222,9 +217,12 @@ public partial class MainWindow : Window
         if ((offset < 0 && date == new DateTime(1900, 1, 1)) || (offset > 0 && _year == 9999 && _month == 12)) return;
         date = date.AddMonths(offset); SwitchMonth(date.Year, date.Month);
     }
-    private void SwitchMonth(int year, int month)
+    private bool SwitchMonth(int year, int month)
     {
-        if (Commit(s => s.GetMonth(year, month))) { _year = year; _month = month; BuildBudget(); }
+        var tracker = _page == "Tracker";
+        if (!Commit(s => { s.GetMonth(year, month); if (tracker) DailyTrackerLogic.Initialize(s, year, month); })) return false;
+        _year = year; _month = month; if (tracker) BuildTracker(); else BuildBudget();
+        return true;
     }
     private void FinishMonth(object sender, RoutedEventArgs args)
     {
@@ -236,7 +234,7 @@ public partial class MainWindow : Window
 
     private void BuildGoals()
     {
-        SetPage("Goals", "Give future you something to cheer for.", "Save for the big stuff. Keep everyday spending in check. Pick a reward that makes you smile.");
+        SetPage("Goals", "Give future you something to cheer for.", "Save for the big stuff. Keep spending in check. Set daily activity targets on Tracker.");
         var root = new DockPanel();
         var toolbar = new DockPanel { Margin = new Thickness(0, 0, 0, 18) };
         var add = Ui.Button("＋  New goal", (_, _) => EditGoal(null), true); add.HorizontalAlignment = HorizontalAlignment.Right; DockPanel.SetDock(add, Dock.Right); toolbar.Children.Add(add);
@@ -251,7 +249,7 @@ public partial class MainWindow : Window
     {
         SetPage("Achievements", "Proof that small steps add up.", "Your reached goals, earned rewards, and the dates you made them happen.");
         var cards = new StackPanel();
-        if (_store.State.Achievements.Count == 0) cards.Children.Add(EmptyState("The trophy shelf is warming up.", "Reach a saving target or finish a month within your spending goal. Your wins will appear here.", "See your goals", BuildGoals));
+        if (_store.State.Achievements.Count == 0) cards.Children.Add(EmptyState("The trophy shelf is warming up.", "Reach a saving or Tracker target, or finish a month within your spending goal. Your wins will appear here.", "See your goals", BuildGoals));
         foreach (var achievement in _store.State.Achievements.OrderByDescending(a => a.AchievedAt))
         { var goal = _store.State.Goals.Single(g => g.Id == achievement.GoalId); cards.Children.Add(GoalCard(goal, achievement)); }
         PageContent.Content = new ScrollViewer { Content = cards, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -263,12 +261,14 @@ public partial class MainWindow : Window
         var body = new StackPanel { Margin = new Thickness(0, 0, 20, 0) }; Grid.SetColumn(body, 1); row.Children.Add(body);
         var earned = _store.State.Achievements.Any(a => a.GoalId == goal.Id);
         body.Children.Add(Ui.Text(Ui.GoalPeriod(goal) + (earned ? "  ·  ACHIEVED ✦" : ""), 10, earned ? Ui.Green : Ui.Muted, true));
-        var title = Ui.Text(goal.Title, 20, bold: true); title.Margin = new Thickness(0, 5, 0, 6); body.Children.Add(title);
+        var person = goal.Kind == GoalKind.MonthlyTracker ? DailyTrackerLogic.Person(_store.State, goal.Year, goal.Month, goal.TrackerPersonId!.Value) : null;
+        var activity = person?.Activities.Single(a => a.Id == goal.TrackerActivityId);
+        var title = Ui.Text(person == null ? goal.Title : person.Name + " · " + activity!.Title, 20, bold: true); title.Margin = new Thickness(0, 5, 0, 6); body.Children.Add(title);
         var progress = BudgetLogic.Progress(_store.State, goal);
-        body.Children.Add(Ui.Text(goal.Kind == GoalKind.MonthlySpending ? Money.Format(progress) + " spent · " + Money.Format(goal.Target) + " limit" : Money.Format(progress) + " of " + Money.Format(goal.Target) + " saved", 13));
+        body.Children.Add(Ui.Text(goal.Kind == GoalKind.MonthlyTracker ? $"{progress} of {goal.Target} {(goal.Target == 1 ? "day" : "days")} completed" : goal.Kind == GoalKind.MonthlySpending ? Money.Format(progress) + " spent · " + Money.Format(goal.Target) + " limit" : Money.Format(progress) + " of " + Money.Format(goal.Target) + " saved", 13));
         var withinLimit = progress <= goal.Target;
         body.Children.Add(new ProgressBar { Value = Math.Min(100, 100d * progress / goal.Target), Maximum = 100, Height = 5, Background = Ui.Brush("#324052"), Foreground = goal.Kind == GoalKind.MonthlySpending && !withinLimit ? Ui.Red : Ui.Green, BorderThickness = new Thickness(0), Margin = new Thickness(0, 10, 0, 9) });
-        var status = achievement != null ? "Achieved " + achievement.AchievedAt.ToLocalTime().ToString("dd MMM yyyy · HH:mm") : earned ? "You did it. Go enjoy that reward." : goal.Kind == GoalKind.MonthlySpending ? (withinLimit ? "Within your limit. Finish the month to earn this one." : "Over the limit. A new month is a fresh start.") : Money.Format(Math.Max(0, goal.Target - progress)) + " to go. Every little bit counts.";
+        var status = achievement != null ? "Achieved " + achievement.AchievedAt.ToLocalTime().ToString("dd MMM yyyy · HH:mm") : earned ? "You did it. Go enjoy that reward." : goal.Kind == GoalKind.MonthlyTracker ? $"{Math.Max(0, goal.Target - progress)} days to go. One tick at a time." : goal.Kind == GoalKind.MonthlySpending ? (withinLimit ? "Within your limit. Finish the month to earn this one." : "Over the limit. A new month is a fresh start.") : Money.Format(Math.Max(0, goal.Target - progress)) + " to go. Every little bit counts.";
         body.Children.Add(Ui.Text(status, 12, earned ? Ui.Green : Ui.Muted));
         var reward = Ui.Text("YOUR REWARD  ·  " + (string.IsNullOrWhiteSpace(goal.Reward) ? "A well-earned proud moment." : goal.Reward), 12, Ui.Orange); reward.Margin = new Thickness(0, 10, 0, 0); body.Children.Add(reward);
         var buttons = new StackPanel { VerticalAlignment = VerticalAlignment.Center }; Grid.SetColumn(buttons, 2); row.Children.Add(buttons);
@@ -290,6 +290,11 @@ public partial class MainWindow : Window
     }
     private void EditGoal(Goal? goal)
     {
+        if (goal?.Kind == GoalKind.MonthlyTracker)
+        {
+            if (!FlushEdits()) return;
+            _year = goal.Year; _month = goal.Month; BuildTracker(); return;
+        }
         var dialog = new GoalWindow(goal, _year, _month) { Owner = this };
         if (dialog.ShowDialog() != true || dialog.Result == null) return;
         string? imported = null;
@@ -310,14 +315,15 @@ public partial class MainWindow : Window
     }
     private void DeleteGoal(Goal goal)
     {
-        if (MessageBox.Show(this, $"Delete “{goal.Title}” and its achievement? Savings entries will stay in your budgets and become unassigned.", "Delete this goal?", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes && Commit(s => BudgetLogic.DeleteGoal(s, goal.Id))) BuildGoals();
+        var retained = goal.Kind == GoalKind.MonthlyTracker ? "Daily ticks will stay in Tracker. You can set a new target there." : "Savings entries will stay in your budgets and become unassigned.";
+        if (MessageBox.Show(this, $"Delete “{goal.Title}” and its achievement? {retained}", "Delete this goal?", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes && Commit(s => BudgetLogic.DeleteGoal(s, goal.Id))) BuildGoals();
     }
     private void Backup_Click(object sender, RoutedEventArgs args)
     {
         if (!FlushEdits()) return;
         var dialog = new SaveFileDialog { Filter = "Tracker backup|*.metbackup", FileName = "MyEconomyTracker-" + DateTime.Today.ToString("yyyy-MM-dd") + ".metbackup" };
         if (dialog.ShowDialog(this) != true) return;
-        try { _store.Backup(dialog.FileName); SaveStatus.Text = "✓ Backup saved. Budgets, goals, achievements, and images are all tucked in."; SaveStatus.Foreground = Ui.Green; }
+        try { _store.Backup(dialog.FileName); SaveStatus.Text = "✓ Backup saved. Budgets, daily tracking, goals, achievements, and images are all tucked in."; SaveStatus.Foreground = Ui.Green; }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Couldn’t create backup", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
     private void Restore_Click(object sender, RoutedEventArgs args)

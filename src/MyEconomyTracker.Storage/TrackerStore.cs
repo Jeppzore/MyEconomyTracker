@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
 using MyEconomyTracker.Core;
@@ -41,7 +42,8 @@ public sealed class TrackerStore
         using var transaction = connection.BeginTransaction();
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "INSERT INTO tracker(id,version,payload) VALUES(1,1,$data) ON CONFLICT(id) DO UPDATE SET version=1,payload=$data;";
+        command.CommandText = "INSERT INTO tracker(id,version,payload) VALUES(1,$version,$data) ON CONFLICT(id) DO UPDATE SET version=$version,payload=$data;";
+        command.Parameters.AddWithValue("$version", candidate.Version);
         command.Parameters.AddWithValue("$data", JsonSerializer.Serialize(candidate, Json));
         command.ExecuteNonQuery();
         transaction.Commit();
@@ -70,7 +72,7 @@ public sealed class TrackerStore
         {
             using (var source = Open(DatabasePath))
             using (var snapshot = Open(Path.Combine(temp, "tracker.db"))) source.BackupDatabase(snapshot);
-            File.WriteAllText(Path.Combine(temp, "manifest.json"), "{\"format\":1}");
+            File.WriteAllText(Path.Combine(temp, "manifest.json"), "{\"format\":3}");
             Directory.CreateDirectory(Path.Combine(temp, "Images"));
             foreach (var file in State.Goals.Select(g => g.ImageFile).OfType<string>().Distinct())
                 File.Copy(Path.Combine(ImagesDirectory, file), Path.Combine(temp, "Images", file));
@@ -109,7 +111,7 @@ public sealed class TrackerStore
                 }
             }
             using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(stage, "manifest.json")));
-            if (manifest.RootElement.GetProperty("format").GetInt32() != 1) throw new InvalidDataException("This backup version is not supported.");
+            if (manifest.RootElement.GetProperty("format").GetInt32() is not (1 or 2 or 3)) throw new InvalidDataException("This backup version is not supported.");
             var restored = Read(Path.Combine(stage, "tracker.db")) ?? throw new InvalidDataException("No tracker data was found in the backup.");
             BudgetLogic.Validate(restored);
             foreach (var image in restored.Goals.Select(g => g.ImageFile).OfType<string>())
@@ -135,8 +137,33 @@ public sealed class TrackerStore
         command.CommandText = "SELECT version,payload FROM tracker WHERE id=1;";
         using var reader = command.ExecuteReader();
         if (!reader.Read()) return null;
-        if (reader.GetInt32(0) != 1) throw new InvalidDataException("This database version is not supported by this app.");
-        return JsonSerializer.Deserialize<TrackerState>(reader.GetString(1), Json) ?? throw new InvalidDataException("The tracker data is empty.");
+        var version = reader.GetInt32(0);
+        if (version is not (1 or 2 or 3)) throw new InvalidDataException("This database version is not supported by this app.");
+        var payload = JsonNode.Parse(reader.GetString(1))?.AsObject() ?? throw new InvalidDataException("The tracker data is empty.");
+        if (payload["Version"]?.GetValue<int>() != version) throw new InvalidDataException("The database and tracker data versions do not match.");
+        if (version < 3) UpgradeActivities(payload);
+        return payload.Deserialize<TrackerState>(Json) ?? throw new InvalidDataException("The tracker data is empty.");
+    }
+
+    private static void UpgradeActivities(JsonObject payload)
+    {
+        // v1 has no daily tracking. v2 stores a single activity directly on each person.
+        foreach (var month in payload["Months"]?.AsArray() ?? new JsonArray())
+        foreach (var personNode in month?["TrackerPeople"]?.AsArray() ?? new JsonArray())
+        {
+            var person = personNode!.AsObject();
+            // Reuse the person ID in the activity namespace so repeated reads of old data are stable.
+            var activityId = person["Id"]?.GetValue<Guid>() ?? Guid.Empty;
+            var title = person.TryGetPropertyValue("ActivityTitle", out var oldTitle) ? oldTitle?.DeepClone() : JsonValue.Create("");
+            var days = person.TryGetPropertyValue("CheckedDays", out var oldDays) ? oldDays?.DeepClone() : new JsonArray();
+            person.Remove("ActivityTitle"); person.Remove("CheckedDays");
+            person["Activities"] = new JsonArray(new JsonObject { ["Id"] = activityId.ToString(), ["Title"] = title, ["CheckedDays"] = days });
+            foreach (var goal in payload["Goals"]?.AsArray() ?? new JsonArray())
+                if (goal?["Kind"]?.GetValue<int>() == (int)GoalKind.MonthlyTracker && goal["TrackerPersonId"]?.GetValue<Guid>() == activityId &&
+                    goal["Year"]?.GetValue<int>() == month!["Year"]?.GetValue<int>() && goal["Month"]?.GetValue<int>() == month["Month"]?.GetValue<int>())
+                    goal["TrackerActivityId"] = activityId.ToString();
+        }
+        payload["Version"] = 3;
     }
 
     private static SqliteConnection Open(string path, bool readOnly = false)
