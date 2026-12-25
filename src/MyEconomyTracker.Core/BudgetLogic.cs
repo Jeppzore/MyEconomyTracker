@@ -2,6 +2,34 @@ namespace MyEconomyTracker.Core;
 
 public static class BudgetLogic
 {
+    private static IEnumerable<CategoryBudget> CopyCategories(BudgetMonth month) =>
+        month.Categories.Where(c => c.Category is Category.FixedExpenses or Category.Transport or Category.Pleasure or Category.Savings);
+
+    public static bool HasCopyableInputs(BudgetMonth month) =>
+        month.Income != 0 || CopyCategories(month).Any(c => c.Budget != 0 ||
+            c.Entries.Any(e => e.Description.Length != 0 || e.Amount != 0 || e.GoalId.HasValue));
+
+    public static BudgetMonth? PreviousBudget(TrackerState state, BudgetMonth current)
+    {
+        var date = new DateTime(current.Year, current.Month, 1).AddMonths(-1);
+        return state.Months.SingleOrDefault(m => m.Year == date.Year && m.Month == date.Month && HasCopyableInputs(m));
+    }
+
+    public static void CopyPreviousInputs(TrackerState state, BudgetMonth current)
+    {
+        if (PreviousBudget(state, current) is not { } previous) return;
+        current.Incomes = [.. previous.Incomes];
+        foreach (var source in CopyCategories(previous))
+        {
+            var target = current.Categories.Single(c => c.Category == source.Category);
+            target.Budget = source.Budget;
+            target.Entries = source.Entries.Select(e => new Entry
+            {
+                Description = e.Description, Amount = e.Amount, GoalId = e.GoalId
+            }).ToList();
+        }
+    }
+
     public static BalanceStatus Status(long budget, long actual)
     {
         if (budget == 0 && actual == 0) return BalanceStatus.Neutral;

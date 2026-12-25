@@ -14,6 +14,8 @@ The target is **Windows 10 22H2 Home/Pro x64 and Windows 11 x64**. Compatibility
 
 - Pick a year and month. Each month has three income fields and seven categories: Fixed expenses, Food, Transport, Pleasure, Clothes, Other, and Savings.
 - Set a budget or saving target above each category, then enter up to **20 descriptions and amounts**. Scroll horizontally to see every category and vertically to reach the totals.
+- **Copy last month** brings over the previous calendar month's three incomes, budgets and entries for Fixed expenses, Transport, Pleasure and Savings, including savings goal assignments. It asks before replacing existing inputs in those fields. Food, Clothes and Other stay unchanged.
+- Click a description or amount once and press **Delete** to clear that cell. While typing, Delete works within the text.
 - Click a spreadsheet cell and type, or press F2 to edit. Tab moves between cells. Valid changes save when you leave a field or cell. Red validation outlines mean the amount needs fixing.
 - Enter amounts in **SEK**, with a comma or point for decimals. Blank means zero. Amounts must be nonnegative and have no more than two decimals. The maximum per amount is 1,000,000,000 SEK.
 - **Free to spend** = total income − expenses − savings. **Budget left** = all category budgets − all entries. **Unallocated income** = income − planned budgets.

@@ -21,6 +21,38 @@ try
     Check(BudgetLogic.Status(10000, 7999) == BalanceStatus.Healthy && BudgetLogic.Status(10000, 8000) == BalanceStatus.Caution && BudgetLogic.Status(10000, 10000) == BalanceStatus.Caution && BudgetLogic.Status(10000, 10001) == BalanceStatus.Over, "20%, zero remaining, and overspending boundaries");
     Check(BudgetLogic.Status(0, 0) == BalanceStatus.Neutral && BudgetLogic.Status(0, 1) == BalanceStatus.Over, "Zero budget states");
 
+    var history = new TrackerState();
+    var copySource = history.GetMonth(2026, 12);
+    var january = history.GetMonth(2027, 1);
+    january.Complete = true;
+    january.Incomes[0] = 100;
+    copySource.Categories.Single(c => c.Category == Category.Food).Budget = 500;
+    BudgetLogic.CopyPreviousInputs(history, january);
+    Check(january.Income == 100 && BudgetLogic.PreviousBudget(history, january) == null, "Excluded inputs alone cannot overwrite a month");
+    copySource.Incomes = [10, 20, 30];
+    var assignment = Guid.NewGuid();
+    foreach (var category in copySource.Categories)
+    {
+        category.Budget = 500;
+        category.Entries[19] = new Entry { Description = "Recurring", Amount = 200, GoalId = category.Category == Category.Savings ? assignment : null };
+    }
+    foreach (var category in january.Categories)
+    {
+        category.Budget = 700;
+        category.Entries[0].Amount = 300;
+    }
+    BudgetLogic.CopyPreviousInputs(history, january);
+    Check(january.Incomes.SequenceEqual(copySource.Incomes) && january.Complete, "January copies December income and keeps its completion status");
+    Check(january.Categories.Where(c => c.Category is Category.Food or Category.Clothes or Category.Other)
+        .All(c => c.Budget == 700 && c.Total == 300), "Copy preserves excluded budgets and rows");
+    Check(january.Categories.Where(c => c.Category is Category.FixedExpenses or Category.Transport or Category.Pleasure or Category.Savings)
+        .All(c => c.Budget == 500 && c.Total == 200 && c.Entries[19].Description == "Recurring")
+        && january.Categories.Single(c => c.Category == Category.Savings).Entries[19].GoalId == assignment, "Copy replaces eligible rows and carries savings assignments");
+    january.Incomes[0] = 0;
+    january.Categories[0].Entries[19].Amount = 0;
+    Check(copySource.Income == 60 && copySource.Categories[0].Total == 200, "Copied inputs are independent");
+    Check(BudgetLogic.PreviousBudget(history, history.GetMonth(2027, 3)) == null && history.Months.Count == 3, "Missing months are neither skipped nor created");
+
     var store = new TrackerStore(Path.Combine(root, "Data"));
     var holiday = new Goal { Title = "Holiday", Kind = GoalKind.OngoingSaving, Target = 150000, Year = 2026, Month = 12, Reward = "A weekend away" };
     var emergency = new Goal { Title = "Cushion", Kind = GoalKind.OngoingSaving, Target = 200000, Year = 2026, Month = 12 };

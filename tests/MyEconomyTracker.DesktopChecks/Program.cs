@@ -51,7 +51,27 @@ internal static class Program
             var cellInput = Descendants<TextBox>(grids[1]).Single(); cellInput.Text = "12,34";
             cellInput.GetBindingExpression(TextBox.TextProperty)!.UpdateSource(); grids[1].CommitEdit(); Pump();
             Check(store.State.Months.Single().Spent == 51234, "Actual spreadsheet binding commits a decimal edit");
-            ((EntryEditor)grids[1].Items[1]).Amount = "";
+            Button CopyButton() => Descendants<Button>(content).Single(b => b.Content as string == "Copy last month");
+            Check(!CopyButton().IsEnabled, "Copy is disabled without a previous budget");
+            var second = (EntryEditor)grids[1].Items[1];
+            second.Description = "Lunch";
+            DataGridCell SelectCell(DataGrid grid, int row, int column)
+            {
+                var cell = Descendants<DataGridCell>(grid).Single(c => c.DataContext == grid.Items[row] && c.Column == grid.Columns[column]);
+                cell.Focus();
+                cell.IsSelected = true;
+                Pump();
+                return cell;
+            }
+            void DeleteCell(DataGridCell cell) => cell.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice,
+                PresentationSource.FromVisual(cell)!, 0, Key.Delete) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+            SelectCell(grids[0], 0, 0);
+            var amountCell = SelectCell(grids[1], 1, 1);
+            Check(grids.Sum(g => g.SelectedCells.Count) == 1 && amountCell.IsSelected, "Changing categories clears the previous selection");
+            DeleteCell(amountCell);
+            Check(second.Description == "Lunch" && second.Amount == "" && store.State.Months.Single().Spent == 50000, "Delete clears only the selected amount");
+            DeleteCell(SelectCell(grids[1], 1, 0));
+            Check(store.State.Months.Single().Categories.Single(c => c.Category == Category.Food).Entries[1].Description == "", "Delete saves a blank description");
             var year = DateTime.Today.Year; var month = DateTime.Today.Month;
             store.Commit(s => s.Goals.Add(new Goal { Title = "Weekend away", Kind = GoalKind.OngoingSaving, Target = 200000, Reward = "A tiny adventure", Year = year, Month = month }));
             ((Button)window.FindName("GoalsNav")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
@@ -83,6 +103,15 @@ internal static class Program
             Check(Descendants<ComboBox>(editor).Count(c => c.IsVisible) >= 3, "Spending goal exposes month and category controls");
             editor.Close();
             TrackerChecks(window, store, content, root);
+            ((Button)window.FindName("BudgetNav")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+            var yearPicker = Descendants<ComboBox>(content).Single(c => AutomationProperties.GetName(c) == "Year");
+            yearPicker.SelectedItem = year + 2; Pump();
+            var previous = new DateTime(year + 2, month, 1).AddMonths(-1);
+            store.Commit(s => s.GetMonth(previous.Year, previous.Month).Incomes[1] = 4321);
+            ((Button)window.FindName("BudgetNav")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+            Check(CopyButton().IsEnabled, "Previous income enables copy");
+            CopyButton().RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Pump();
+            Check(store.State.GetMonth(year + 2, month).Income == 4321 && Descendants<TextBox>(content).Any(t => t.Text == Money.Edit(4321)), "Copy saves and displays previous income");
             MultipleActivityChecks(root);
             window.Close();
             var modal = new GoalWindow(null, year, month) { ShowInTaskbar = false, ShowActivated = false, Left = -10000, Top = 0 };

@@ -108,6 +108,15 @@ public partial class MainWindow : Window
         return box;
     }
 
+    private void CopyLastMonth(object sender, RoutedEventArgs args)
+    {
+        if (!FlushEdits() || BudgetLogic.PreviousBudget(_store.State, Current) is not { } previous) return;
+        if (BudgetLogic.HasCopyableInputs(Current) && MessageBox.Show(this,
+            $"Replace income, budgets and entries for Fixed expenses, Transport, Pleasure and Savings in {Current.Key} with values from {previous.Key}?\n\nThis includes blank fields and savings goal assignments.",
+            "Copy last month?", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        if (Commit(s => BudgetLogic.CopyPreviousInputs(s, s.GetMonth(_year, _month)))) BuildBudget();
+    }
+
     private void BuildBudget()
     {
         SetPage("Budget", "Give your money a game plan.", "A clear month. A calmer wallet. Enter amounts in SEK; valid edits save automatically when you leave a field.");
@@ -115,7 +124,14 @@ public partial class MainWindow : Window
         var top = new StackPanel(); DockPanel.SetDock(top, Dock.Top); root.Children.Add(top);
         var toolbar = new DockPanel { Margin = new Thickness(0, 0, 0, 17) };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var copy = Ui.Button("Copy last month", CopyLastMonth);
+        copy.IsEnabled = BudgetLogic.PreviousBudget(_store.State, Current) != null;
+        copy.ToolTip = copy.IsEnabled
+            ? "Copy income, budgets, entries and savings goal assignments for Fixed expenses, Transport, Pleasure and Savings."
+            : "The previous month has no eligible inputs to copy.";
+        ToolTipService.SetShowOnDisabled(copy, true);
         _monthState = Ui.Text("", 11, Ui.Muted); _monthState.VerticalAlignment = VerticalAlignment.Center; _monthState.Margin = new Thickness(0, 0, 12, 0); actions.Children.Add(_monthState);
+        actions.Children.Add(copy);
         _finish = Ui.Button("Finish month  ✓", FinishMonth, true); actions.Children.Add(_finish);
         DockPanel.SetDock(actions, Dock.Right); toolbar.Children.Add(actions);
         toolbar.Children.Add(MonthControls()); top.Children.Add(toolbar);
@@ -166,7 +182,20 @@ public partial class MainWindow : Window
             }, () => { if (_editors.Any(e => e.HasError)) { SaveStatus.Text = "An amount needs a number with up to two decimals."; SaveStatus.Foreground = Ui.Red; } });
             entries.Add(editor); _editors.Add(editor);
         }
-        var grid = new DataGrid { ItemsSource = entries, Height = 32 + 20 * 42 + 2, EnableRowVirtualization = false };
+        var grid = new DataGrid { ItemsSource = entries, Height = 32 + 20 * 42 + 2, EnableRowVirtualization = false, SelectionMode = DataGridSelectionMode.Single };
+        grid.IsKeyboardFocusWithinChanged += (_, _) =>
+        {
+            if (!grid.IsKeyboardFocusWithin) grid.UnselectAllCells();
+        };
+        grid.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Delete || Keyboard.Modifiers != ModifierKeys.None ||
+                e.OriginalSource is not DataGridCell { IsEditing: false, IsSelected: true, DataContext: EntryEditor row } cell) return;
+            if (cell.Column == grid.Columns[0]) row.Description = "";
+            else if (cell.Column == grid.Columns[1]) row.Amount = "";
+            else return;
+            e.Handled = true;
+        };
         ScrollViewer.SetVerticalScrollBarVisibility(grid, ScrollBarVisibility.Disabled); ScrollViewer.SetHorizontalScrollBarVisibility(grid, ScrollBarVisibility.Disabled);
         var displayStyle = new Style(typeof(TextBlock)); displayStyle.Setters.Add(new Setter(TextBlock.MarginProperty, new Thickness(5, 0, 5, 0))); displayStyle.Setters.Add(new Setter(VerticalAlignmentProperty, VerticalAlignment.Center)); displayStyle.Setters.Add(new Setter(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis));
         var editStyle = new Style(typeof(TextBox), (Style)FindResource(typeof(TextBox))); editStyle.Setters.Add(new Setter(TextBox.MaxLengthProperty, 300));
@@ -195,7 +224,7 @@ public partial class MainWindow : Window
         _summaries["available"].Foreground = Ui.StatusColor(BudgetLogic.Status(current.Income, current.Spent + current.Saved));
         _summaries["budget"].Text = $"PLANNED {Money.Format(current.Planned)}   ·   BUDGET LEFT {Money.Format(current.BudgetLeft)}   ·   UNALLOCATED INCOME {Money.Format(current.Income - current.Planned)}   ·   20 rows per category — scroll right for more →";
         _summaries["budget"].Foreground = Ui.StatusColor(BudgetLogic.Status(current.Planned, current.Spent + current.Saved));
-        if (_monthState != null) _monthState.Text = current.Complete ? "✓ MONTH COMPLETE" : "MONTH IN PROGRESS";
+        if (_monthState != null) _monthState.Text = current.Complete ? "✓ COMPLETE" : "IN PROGRESS";
         if (_finish != null) _finish.Content = current.Complete ? "Reopen month" : "Finish month  ✓";
         foreach (var c in current.Categories)
         {
